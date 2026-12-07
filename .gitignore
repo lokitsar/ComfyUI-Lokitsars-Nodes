@@ -7,3 +7,6 @@ __pycache__/
 Thumbs.db
 node_modules/
 gallery_output/
+.env
+.env.*
+!.env.example

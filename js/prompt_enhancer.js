@@ -8,6 +8,7 @@ const DEFAULT_URLS = {
   OpenRouter: "https://openrouter.ai/api/v1",
   NanoGPT: "https://nano-gpt.com/api/v1",
   Kobold: "http://localhost:5001/v1",
+  PolyStrata: "http://127.0.0.1:8080/v1",
 };
 
 let PRESETS = {};
@@ -62,6 +63,87 @@ function buildEnhancerPanel(node) {
   resetBtn.textContent = "↺ Reset system prompt to preset";
   resetBtn.style.cssText = "cursor:pointer;font-size:11px;padding:3px 8px;border-radius:4px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.06);color:inherit;width:100%;margin-top:2px;";
 
+  const keyInput = document.createElement("input");
+  keyInput.type = "password";
+  keyInput.autocomplete = "off";
+  keyInput.placeholder = "Paste API key, then Save key locally";
+  keyInput.setAttribute("aria-label", "API key to save locally");
+  keyInput.style.cssText = "flex:1;min-width:0;padding:5px;color:inherit;background:#222;border:1px solid #666;border-radius:4px;";
+  const saveKeyBtn = document.createElement("button");
+  saveKeyBtn.textContent = "Save key locally";
+  const keyRow = document.createElement("div");
+  keyRow.style.cssText = "display:flex;gap:6px;";
+  keyRow.append(keyInput, saveKeyBtn);
+  const keyStatus = document.createElement("div");
+  keyStatus.style.cssText = "font-size:11px;overflow-wrap:anywhere;";
+  keyStatus.textContent = "Keys are stored in this node pack's local .env file.";
+  panel.append(keyRow, keyStatus);
+
+  async function credentials(api_url, api_key) {
+    const res = await fetch("/prompt_enhancer/credentials", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_url, ...(api_key === undefined ? {} : { api_key }) }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not access local key storage");
+    return data;
+  }
+  let statusRequest = 0;
+  async function refreshKeyStatus() {
+    const request = ++statusRequest;
+    const local = node.widgets?.find(w => w.name === "backend")?.value === "ComfyUI Local";
+    keyRow.style.display = local ? "none" : "flex";
+    if (local) { keyStatus.textContent = "Local model — no API key needed"; return; }
+    const url = node.widgets?.find(w => w.name === "api_url")?.value || "";
+    try {
+      const data = await credentials(url);
+      if (request === statusRequest) keyStatus.textContent = `${data.saved ? "Saved key available" : "No saved key (optional for local servers)"} · .env: ${data.variable}`;
+    } catch (err) {
+      if (request === statusRequest) keyStatus.textContent = err.message;
+    }
+  }
+  saveKeyBtn.addEventListener("click", async () => {
+    const url = node.widgets?.find(w => w.name === "api_url")?.value || "";
+    saveKeyBtn.disabled = true;
+    try {
+      await credentials(url, keyInput.value);
+      keyInput.value = "";
+      await refreshKeyStatus();
+    } catch (err) { keyStatus.textContent = err.message; }
+    finally { saveKeyBtn.disabled = false; }
+  });
+  for (const name of ["backend", "api_url"]) {
+    const widget = node.widgets?.find(w => w.name === name);
+    if (!widget) continue;
+    const callback = widget.callback;
+    widget.callback = function(...args) {
+      callback?.apply(this, args);
+      keyInput.value = "";
+      refreshKeyStatus();
+    };
+  }
+  const onConfigure = node.onConfigure;
+  node.onConfigure = function(info) {
+    onConfigure?.call(this, info);
+    const pending = new Map();
+    const url = node.widgets?.find(w => w.name === "api_url")?.value || "";
+    for (const [name, target] of [["openrouter_key", DEFAULT_URLS.OpenRouter], ["nanogpt_key", DEFAULT_URLS.NanoGPT], ["api_key", url]]) {
+      const widget = node.widgets?.find(w => w.name === name);
+      if (widget?.value?.trim()) pending.set(target, widget.value.trim());
+      if (widget) widget.value = "";
+    }
+    // Migrate keys from older workflows locally, then keep future saves blank.
+    Promise.all([...pending].map(async ([target, key]) => {
+      const existing = await credentials(target);
+      if (!existing.saved) await credentials(target, key);
+    })).then(refreshKeyStatus).catch(() => {
+      keyStatus.textContent = "Could not migrate an old workflow key. Paste it above and save locally.";
+    });
+  };
+  // Configure/load and newly created nodes share the same local store.
+  setTimeout(refreshKeyStatus, 600);
+
   panel.appendChild(statusRow);
   panel.appendChild(modelPickerRow);
   panel.appendChild(resetBtn);
@@ -72,12 +154,12 @@ function buildEnhancerPanel(node) {
   };
 
   connectBtn.addEventListener("click", async () => {
+    await refreshKeyStatus();
     const backendWidget = node.widgets?.find(w => w.name === "backend");
     const localEncoderWidget = node.widgets?.find(w => w.name === "local_text_encoder");
     const apiUrlWidget = node.widgets?.find(w => w.name === "api_url");
-    const apiKeyWidget = node.widgets?.find(w => w.name === "api_key");
     const api_url = apiUrlWidget?.value || "";
-    const api_key = apiKeyWidget?.value || "";
+    const api_key = "";
 
     if (backendWidget?.value === "ComfyUI Local") {
       const selected = localEncoderWidget?.value || "";
@@ -116,6 +198,7 @@ function buildEnhancerPanel(node) {
         const currentModel = modelNameWidget?.value || "";
 
         modelSelect.innerHTML = "";
+        if (!currentModel) modelSelect.appendChild(new Option("Choose a model…", "", true, true));
         for (const m of data.models) {
           const opt = document.createElement("option");
           opt.value = m;
@@ -187,30 +270,19 @@ app.registerExtension({
             const defaultUrl = DEFAULT_URLS[value];
             if (defaultUrl) apiUrlWidget.value = defaultUrl;
           }
-          // Auto-swap api_key from saved keys
-          if (value === "OpenRouter" && openrouterKeyWidget?.value) {
-            if (apiKeyWidget) apiKeyWidget.value = openrouterKeyWidget.value;
-          } else if (value === "NanoGPT" && nanogptKeyWidget?.value) {
-            if (apiKeyWidget) apiKeyWidget.value = nanogptKeyWidget.value;
-          } else if ((value === "Ollama" || value === "Kobold") && nodeInitialized) {
-            if (apiKeyWidget) apiKeyWidget.value = "";
-          }
           node.setDirtyCanvas(true, true);
         };
       }
 
-      // Save api_key back to the appropriate stored key when it changes
-      if (apiKeyWidget) {
-        const origApiKeyCallback = apiKeyWidget.callback;
-        apiKeyWidget.callback = function(value) {
-          origApiKeyCallback?.call(this, value);
-          const currentBackend = backendWidget?.value;
-          if (currentBackend === "OpenRouter" && openrouterKeyWidget) {
-            openrouterKeyWidget.value = value;
-          } else if (currentBackend === "NanoGPT" && nanogptKeyWidget) {
-            nanogptKeyWidget.value = value;
-          }
-        };
+      // Preserve the legacy widget positions while removing credentials from
+      // both workflow JSON and API prompt serialization.
+      for (const widget of [apiKeyWidget, openrouterKeyWidget, nanogptKeyWidget]) {
+        if (!widget) continue;
+        widget.value = "";
+        widget.serializeValue = () => "";
+        widget.type = "converted-widget";
+        widget.computeSize = () => [0, -4];
+        if (widget.inputEl) widget.inputEl.style.display = "none";
       }
 
       const targetModelWidget = node.widgets?.find(w => w.name === "target_model");
@@ -261,10 +333,10 @@ app.registerExtension({
         getValue: () => null, setValue: () => {},
       });
       if (peWidget) {
-        peWidget.computeSize = () => [panel.scrollWidth || 460, panel.scrollHeight || 80];
+        peWidget.computeSize = () => [panel.scrollWidth || 460, panel.scrollHeight || 140];
       }
 
-      node.size = [Math.max(node.size?.[0] || 0, 460), Math.max(node.size?.[1] || 0, 540)];
+      node.size = [Math.max(node.size?.[0] || 0, 460), Math.max(node.size?.[1] || 0, 620)];
       return result;
     };
   },

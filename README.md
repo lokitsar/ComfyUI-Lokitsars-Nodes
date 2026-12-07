@@ -158,6 +158,7 @@ Turn a rough idea — or a reference image — into a detailed prompt tuned to t
 - Outputs a `STRING` — connect it to a CLIPTextEncode `text` input or any string consumer
 - **Target-model presets**, each written to that model's actual prompting rules:
   - **Flux / Z-Image** — natural-language description, no negatives
+  - **Krea2** — faithful natural-language visual construction; image mode becomes evidence-only reverse captioning
   - **Illustrious / SDXL Anime** — Danbooru tags with the correct rating and quality tags
   - **LTX Video 2.3** — cinematic single-shot video prompt with audio
   - **Wan 2.2 Video** — cinematic motion prompt
@@ -198,7 +199,10 @@ through a cloud provider) to read the reference and write a prompt from it. The
 node automatically selects the matching hidden vision preset unless you edited
 the system prompt manually. For H3, the reference is labeled according to the
 selected Base, Frame-to-Frame, Last-Frame, or Reference mode. A non-reasoning
-instruction-tuned vision model generally gives the cleanest result.
+instruction-tuned vision model generally gives the cleanest result. Krea2 image
+mode uses a stricter evidence-only caption preset: it describes observable pixels,
+composition, lighting, and medium without completing cropped details or guessing
+identities, brands, camera metadata, unreadable text, or narrative context.
 
 ### Content
 Paired with a local, uncensored model, the enhancer describes content faithfully across the full range from everyday to explicit, instead of omitting obvious details. All subjects are treated as adults; the node never produces sexual, nude, or suggestive descriptions of anyone who is or appears to be a minor.
@@ -332,3 +336,14 @@ ComfyUI/
 
 ### Viewer Mode
 ![Viewer Mode](screenshots/Screenshot%202026-03-08%20014404.png)
+
+
+### Prompt Enhancer local API keys
+
+Select the backend and API URL, paste a key into **API key to save locally**, then click **Save key locally**. The key is shared by every Prompt Enhancer node on this installation, including new workflows. Click **Connect** to load models using the saved key. A custom API URL gets a separate key from every other URL.
+
+You can also edit `.env` in this node pack's folder. `.env.example` documents the standard variable names; the node displays the variable name for custom URLs. Manual edits take effect on the next Connect/run without restarting. To remove a key, clear its variable in `.env`.
+
+Real `.env` files are ignored by Git; only the empty `.env.example` is intended for version control. Keys are plain text on your computer. The browser receives only saved/not-saved status. Keys entered in the password field are cleared after saving and excluded from workflow and API-prompt serialization. Legacy key widget slots remain blank for workflow compatibility. Opening an older workflow migrates its embedded keys to the local store if no key is already saved; resave that workflow to remove its old embedded keys. Existing workflow files, old images, and Git history are not rewritten.
+
+Key settings can be saved/read only through a loopback connection to ComfyUI (for example `http://127.0.0.1:8188`). The credentials endpoint never returns the key itself.

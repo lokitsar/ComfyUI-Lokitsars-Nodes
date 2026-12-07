@@ -13,7 +13,8 @@ keywords = ["comfyui", "gallery", "prompt", "prompt-library", "prompt-enhancer",
 dependencies = [
     "Pillow>=10.0.0",
     "numpy>=1.24.0",
-    "PyYAML>=6.0"
+    "PyYAML>=6.0",
+    "python-dotenv>=1.0"
 ]
 
 [project.urls]
